@@ -1,0 +1,19 @@
+{
+  "name": "devctx",
+  "version": "0.1.0",
+  "description": "Developer Context Server — cross-repo knowledge for Claude Code and GitHub Copilot",
+  "module": "dx.ts",
+  "type": "module",
+  "scripts": {
+    "dx": "bun run dx.ts",
+    "serve": "bun run dx.ts serve",
+    "dev": "bun run dx.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.27.1",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  }
+}

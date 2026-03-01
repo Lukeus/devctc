@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+
+# Bun
+.bun/
+
+# devctx knowledge store (local data, not source)
+.devctx/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Build outputs
+dist/
+out/
+build/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/settings.json
+.idea/
+*.swp
+*.swo
+
+# Logs
+*.log
