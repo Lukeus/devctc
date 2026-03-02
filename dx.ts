@@ -62,6 +62,19 @@ async function cmdQuery(query: string | undefined) {
 async function cmdStatus() {
   const repos = store.listRepos();
 
+  // Show provider config
+  const { loadProviderConfig, configPath, defaultModel } = await import("./src/providers/index.ts");
+  const cfg = loadProviderConfig();
+  const model = cfg.model ?? defaultModel(cfg.provider);
+  console.log(`\n🤖 AI Provider`);
+  console.log(`   Provider: ${cfg.provider}`);
+  console.log(`   Model:    ${model}`);
+  if (cfg.provider === "azure-openai") {
+    console.log(`   Endpoint: ${cfg.endpoint ?? process.env.AZURE_OPENAI_ENDPOINT ?? "(not set)"}`);
+    console.log(`   Deploy:   ${cfg.deployment ?? process.env.AZURE_OPENAI_DEPLOYMENT ?? "(not set)"}`);
+  }
+  console.log(`   Config:   ${configPath()}`);
+
   if (repos.length === 0) {
     console.log("\n📭 No repositories indexed yet.");
     console.log("   Run: dx index <path-to-repo>\n");
@@ -89,27 +102,29 @@ async function cmdServe() {
 
 async function cmdAsk(question: string | undefined, flags: string[]) {
   if (!question) {
-    console.error('Usage: dx ask "<question>" [--cwd <path>] [--context <file1,file2>] [--model <name>]');
+    console.error('Usage: dx ask "<question>" [--cwd <path>] [--context <file1,file2>] [--model <name>] [--provider <name>]');
     process.exit(1);
   }
 
-  if (!process.env.ANTHROPIC_API_KEY) {
-    console.error("ERROR: ANTHROPIC_API_KEY environment variable is not set.");
-    console.error("  export ANTHROPIC_API_KEY=sk-ant-...");
-    process.exit(1);
-  }
+  const { loadProviderConfig, defaultModel } = await import("./src/providers/index.ts");
 
   let cwd = process.cwd();
-  let model = "claude-opus-4-6";
+  let model = "";
+  let provider = "";
   let contextFiles: string[] = [];
 
   for (let i = 0; i < flags.length; i++) {
     if (flags[i] === "--cwd" && flags[i + 1]) cwd = resolve(flags[++i]);
     else if (flags[i] === "--model" && flags[i + 1]) model = flags[++i];
+    else if (flags[i] === "--provider" && flags[i + 1]) provider = flags[++i];
     else if (flags[i] === "--context" && flags[i + 1]) {
       contextFiles = flags[++i].split(",").map(f => resolve(f));
     }
   }
+
+  const providerOverrides = provider ? { provider: provider as any } : undefined;
+  const cfg = loadProviderConfig(providerOverrides);
+  if (!model) model = cfg.model ?? defaultModel(cfg.provider);
 
   const { runAgent } = await import("./src/agent.ts");
 
@@ -475,20 +490,21 @@ async function cmdAgent(task: string | undefined, flags: string[]) {
   let cwd = process.cwd();
   let allowWrite = false;
   let maxSteps = 20;
-  let model = "claude-opus-4-6";
+  let model = "";
+  let provider = "";
 
   for (let i = 0; i < flags.length; i++) {
     if (flags[i] === "--cwd" && flags[i + 1]) cwd = flags[++i];
     else if (flags[i] === "--write") allowWrite = true;
     else if (flags[i] === "--steps" && flags[i + 1]) maxSteps = Number(flags[++i]);
     else if (flags[i] === "--model" && flags[i + 1]) model = flags[++i];
+    else if (flags[i] === "--provider" && flags[i + 1]) provider = flags[++i];
   }
 
-  if (!process.env.ANTHROPIC_API_KEY) {
-    console.error("ERROR: ANTHROPIC_API_KEY environment variable is not set.");
-    console.error("  export ANTHROPIC_API_KEY=sk-ant-...");
-    process.exit(1);
-  }
+  const { loadProviderConfig, defaultModel } = await import("./src/providers/index.ts");
+  const providerOverrides = provider ? { provider: provider as any } : undefined;
+  const cfg = loadProviderConfig(providerOverrides);
+  if (!model) model = cfg.model ?? defaultModel(cfg.provider);
 
   const { runAgent } = await import("./src/agent.ts");
 
@@ -496,9 +512,10 @@ async function cmdAgent(task: string | undefined, flags: string[]) {
   console.log(`   Working dir: ${cwd}`);
   console.log(`   Write access: ${allowWrite ? "yes" : "no (read-only)"}`);
   console.log(`   Max steps: ${maxSteps}`);
+  console.log(`   Provider: ${cfg.provider}`);
   console.log(`   Model: ${model}\n`);
 
-  const result = await runAgent({ task, cwd, maxSteps, allowWrite, model });
+  const result = await runAgent({ task, cwd, maxSteps, allowWrite, model, providerOverrides: providerOverrides });
 
   console.log(result.transcript);
   console.log("\n--- Conclusion ---");
@@ -527,7 +544,8 @@ Commands:
 Ask options:
   --cwd <path>             Working directory to scope search (default: current dir)
   --context <files>        Comma-separated file paths to inject as context
-  --model <name>           Anthropic model (default: claude-opus-4-6)
+  --model <name>           Model name (default: from config or provider default)
+  --provider <name>        AI provider: anthropic | azure-openai | github-copilot
 
 Spec subcommands:
   dx spec init                   Initialize spec-kit in current directory
@@ -545,7 +563,8 @@ Agent options:
   --cwd <path>             Working directory (default: current dir)
   --write                  Allow file writes (default: read-only)
   --steps <n>              Max reasoning steps (default: 20)
-  --model <name>           Anthropic model (default: claude-opus-4-6)
+  --model <name>           Model name (default: from config or provider default)
+  --provider <name>        AI provider: anthropic | azure-openai | github-copilot
 
 Examples:
   dx index ./my-app
@@ -568,6 +587,19 @@ Examples:
   dx spec roadmap my-saas-app
   dx agent "what files are in this repo and which has the most symbols?"
   dx agent "refactor the search method to support fuzzy matching" --write
+
+Provider configuration (~/.devctx/config.json):
+  Anthropic (default):
+    { "provider": "anthropic" }
+    Env: ANTHROPIC_API_KEY
+
+  Azure OpenAI:
+    { "provider": "azure-openai", "endpoint": "my-resource", "deployment": "gpt-4o", "apiKey": "..." }
+    Env: AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_DEPLOYMENT, AZURE_OPENAI_KEY, AZURE_OPENAI_API_VERSION
+
+  GitHub Copilot (requires: gh auth login):
+    { "provider": "github-copilot", "model": "gpt-4o" }
+    Env: GITHUB_TOKEN (or uses 'gh auth token' automatically)
 
 Claude Code integration (add to ~/.claude/settings.json):
   {

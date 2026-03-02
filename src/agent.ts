@@ -1,13 +1,26 @@
 /**
  * agent.ts — ReAct coding agent loop
  *
- * Implements a Reason + Act loop using the Anthropic Messages API.
- * The agent iteratively calls tools until it reaches a conclusion
- * or hits the max_steps limit.
+ * Implements a Reason + Act loop using a configurable AI provider.
+ * Supports Anthropic, Azure OpenAI, and GitHub Copilot via the provider
+ * abstraction in src/providers/.
  *
- * No external SDK — uses Bun's native fetch directly.
+ * No external SDK — uses Bun's native fetch directly inside each provider.
  */
 import { buildToolList, TOOL_EXECUTORS } from "./tools/index.ts";
+import {
+  loadProviderConfig,
+  createProvider,
+  defaultModel,
+  type ProviderConfig,
+} from "./providers/index.ts";
+import type {
+  AnthropicMessage,
+  ContentBlock,
+  TextBlock,
+  ToolUseBlock,
+  ToolResultBlock,
+} from "./providers/types.ts";
 
 // ---- Public types ----
 
@@ -21,6 +34,8 @@ export interface AgentOptions {
   mode?: "task" | "ask";
   /** Extra file paths to inject as context at the start of an ask session. */
   contextFiles?: string[];
+  /** Override provider config (e.g. from CLI flags). Merged on top of loaded config. */
+  providerOverrides?: Partial<ProviderConfig>;
 }
 
 export interface AgentResult {
@@ -28,41 +43,6 @@ export interface AgentResult {
   conclusion: string;
   steps: number;
   success: boolean;
-}
-
-// ---- Anthropic API types (minimal) ----
-
-interface TextBlock {
-  type: "text";
-  text: string;
-}
-
-interface ToolUseBlock {
-  type: "tool_use";
-  id: string;
-  name: string;
-  input: Record<string, unknown>;
-}
-
-interface ToolResultBlock {
-  type: "tool_result";
-  tool_use_id: string;
-  content: string;
-  is_error: boolean;
-}
-
-type ContentBlock = TextBlock | ToolUseBlock;
-
-interface AnthropicMessage {
-  role: "user" | "assistant";
-  content: string | Array<ContentBlock | ToolResultBlock>;
-}
-
-interface AnthropicResponse {
-  id: string;
-  stop_reason: "end_turn" | "tool_use" | "max_tokens" | "stop_sequence";
-  content: ContentBlock[];
-  usage?: { input_tokens: number; output_tokens: number };
 }
 
 // ---- Helpers ----
@@ -77,37 +57,6 @@ function extractText(blocks: ContentBlock[]): string {
 
 function extractToolCalls(blocks: ContentBlock[]): ToolUseBlock[] {
   return blocks.filter((b): b is ToolUseBlock => b.type === "tool_use");
-}
-
-async function callClaude(params: {
-  model: string;
-  system: string;
-  messages: AnthropicMessage[];
-  tools: ReturnType<typeof buildToolList>;
-  apiKey: string;
-}): Promise<AnthropicResponse> {
-  const resp = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": params.apiKey,
-      "anthropic-version": "2023-06-01",
-    },
-    body: JSON.stringify({
-      model: params.model,
-      system: params.system,
-      messages: params.messages,
-      tools: params.tools,
-      max_tokens: 4096,
-    }),
-  });
-
-  if (!resp.ok) {
-    const errText = await resp.text();
-    throw new Error(`Anthropic API error ${resp.status}: ${errText}`);
-  }
-
-  return resp.json() as Promise<AnthropicResponse>;
 }
 
 function buildSystemPrompt(opts: AgentOptions): string {
@@ -159,13 +108,15 @@ Guidelines:
 // ---- Main export ----
 
 export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) {
-    throw new Error(
-      "ANTHROPIC_API_KEY environment variable is not set. " +
-        "Export it before running: export ANTHROPIC_API_KEY=sk-ant-..."
-    );
-  }
+  // Load provider config (file + env vars), then apply any CLI overrides
+  const providerCfg = loadProviderConfig(opts.providerOverrides);
+  const provider = createProvider(providerCfg);
+
+  // Resolve effective model: CLI flag > config file > provider default
+  const model =
+    opts.model !== defaultModel("anthropic") // detect if caller passed a non-default
+      ? opts.model
+      : providerCfg.model ?? defaultModel(providerCfg.provider);
 
   // Ask mode is always read-only; task mode honours opts.allowWrite
   const allowWrite = opts.mode === "ask" ? false : opts.allowWrite;
@@ -177,12 +128,14 @@ export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
   if (opts.mode === "ask" && opts.contextFiles && opts.contextFiles.length > 0) {
     const { readFileSync, existsSync } = await import("fs");
     const fileBlocks = opts.contextFiles
-      .filter(f => existsSync(f))
-      .map(f => {
+      .filter((f) => existsSync(f))
+      .map((f) => {
         try {
           const content = readFileSync(f, "utf-8");
           return `\n\n--- Context: ${f} ---\n${content.slice(0, 8000)}`;
-        } catch { return ""; }
+        } catch {
+          return "";
+        }
       })
       .filter(Boolean);
     if (fileBlocks.length > 0) {
@@ -203,11 +156,11 @@ export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
     steps++;
     transcriptLines.push(`\n## Step ${steps}`);
 
-    let response: AnthropicResponse;
+    let response;
     try {
-      response = await callClaude({ model: opts.model, system: systemPrompt, messages, tools, apiKey });
+      response = await provider.complete({ model, system: systemPrompt, messages, tools });
     } catch (e: any) {
-      const msg = `ERROR calling Anthropic API: ${e.message}`;
+      const msg = `ERROR calling AI provider: ${e.message}`;
       transcriptLines.push(msg);
       conclusion = msg;
       return {

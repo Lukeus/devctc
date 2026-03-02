@@ -68,13 +68,16 @@ bun run dx.ts ask "what does this depend on?" --context src/store.ts,src/indexer
 
 # Use a faster/cheaper model
 bun run dx.ts ask "what test framework is this project using?" --model claude-haiku-4-5
+
+# Use a different provider
+bun run dx.ts ask "explain the auth flow" --provider github-copilot
 ```
 
 **How it works:**
 - Uses a read-only agent (max 10 steps) with a Q&A-tuned system prompt
 - Searches the indexed knowledge store first, then reads relevant source files
 - Returns a direct answer — no task framing, no transcript noise
-- Requires `ANTHROPIC_API_KEY` (same as `dx agent`)
+- Uses the same provider configuration as `dx agent` (see [Coding Agent → Setup](#coding-agent) above)
 
 **When to use what:**
 
@@ -198,11 +201,43 @@ The coding agent is a ReAct-loop that can autonomously execute shell commands, r
 
 ### Setup
 
-Set your Anthropic API key:
+Configure an AI provider. Three backends are supported:
 
+**Option A — Anthropic (default)**
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...
 ```
+
+**Option B — GitHub Copilot** (uses your existing `gh` CLI auth — no extra key needed)
+```bash
+# Make sure you're logged in:
+gh auth login
+
+# Tell devctx to use Copilot:
+echo '{ "provider": "github-copilot" }' > ~/.devctx/config.json
+```
+
+**Option C — Azure OpenAI**
+```bash
+cat > ~/.devctx/config.json <<EOF
+{
+  "provider": "azure-openai",
+  "endpoint": "my-resource",
+  "deployment": "gpt-4o",
+  "apiKey": "YOUR_AZURE_KEY"
+}
+EOF
+```
+
+Or via environment variables:
+```bash
+export AZURE_OPENAI_KEY=...
+export AZURE_OPENAI_ENDPOINT=my-resource
+export AZURE_OPENAI_DEPLOYMENT=gpt-4o
+export DEVCTX_PROVIDER=azure-openai
+```
+
+`dx status` will show the active provider and model.
 
 ### CLI usage
 
@@ -215,10 +250,11 @@ bun run dx.ts agent "add a JSDoc comment to the top of store.ts" --write
 
 # Options
 bun run dx.ts agent "<task>" \
-  --cwd /path/to/project \   # working directory (default: current dir)
-  --write \                  # allow file writes
-  --steps 30 \               # max reasoning steps (default 20)
-  --model claude-opus-4-6    # Anthropic model
+  --cwd /path/to/project \    # working directory (default: current dir)
+  --write \                   # allow file writes
+  --steps 30 \                # max reasoning steps (default 20)
+  --model claude-opus-4-6 \   # model name (default: claude-opus-4-6 for Anthropic, gpt-4o for others)
+  --provider github-copilot   # override provider from config (anthropic|azure-openai|github-copilot)
 ```
 
 ### MCP tool
@@ -229,7 +265,7 @@ When running as an MCP server (`dx serve`), the `agent_task` tool is available t
 - `cwd` — working directory (optional)
 - `max_steps` — step limit (default 20)
 - `allow_write` — enable file writes (default false)
-- `model` — Anthropic model (default claude-opus-4-6)
+- `model` — model name (default: `claude-opus-4-6` for Anthropic, `gpt-4o` for Azure/Copilot)
 
 ### Agent tools
 

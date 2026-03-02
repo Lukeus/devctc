@@ -72,9 +72,56 @@ bun run dx.ts watch ./my-app --quiet   # suppress per-file output
 # Agent options
 bun run dx.ts agent "summarize the auth flow" \
   --cwd /path/to/project \
-  --write \           # allow file writes (default: read-only)
-  --steps 30 \        # max reasoning steps (default: 20)
-  --model claude-opus-4-6
+  --write \              # allow file writes (default: read-only)
+  --steps 30 \           # max reasoning steps (default: 20)
+  --model claude-opus-4-6 \
+  --provider anthropic   # or: azure-openai, github-copilot
+```
+
+---
+
+## AI Provider Configuration
+
+`dx ask` and `dx agent` use an AI provider for inference. Three backends are supported: **Anthropic** (default), **Azure OpenAI**, and **GitHub Copilot**.
+
+### Config file
+
+Create `~/.devctx/config.json`:
+
+```json
+// Anthropic (default — requires ANTHROPIC_API_KEY)
+{ "provider": "anthropic" }
+
+// Azure OpenAI
+{
+  "provider": "azure-openai",
+  "endpoint": "my-resource",
+  "deployment": "gpt-4o",
+  "apiKey": "..."
+}
+
+// GitHub Copilot (uses your existing gh CLI auth)
+{ "provider": "github-copilot", "model": "gpt-4o" }
+```
+
+### Environment variables
+
+| Variable | Purpose |
+|----------|---------|
+| `ANTHROPIC_API_KEY` | Anthropic key (used when `provider: "anthropic"`) |
+| `AZURE_OPENAI_KEY` | Azure key |
+| `AZURE_OPENAI_ENDPOINT` | Azure resource name or full URL |
+| `AZURE_OPENAI_DEPLOYMENT` | Azure deployment name |
+| `AZURE_OPENAI_API_VERSION` | API version (default: `2024-02-15-preview`) |
+| `GITHUB_TOKEN` / `GH_TOKEN` | Copilot token (or `gh auth login` works automatically) |
+| `DEVCTX_PROVIDER` | Override provider without editing config |
+| `DEVCTX_MODEL` | Override model without editing config |
+
+### CLI override
+
+```bash
+bun run dx.ts agent "..." --provider github-copilot --model gpt-4o
+bun run dx.ts ask "..."  --provider azure-openai
 ```
 
 ---
