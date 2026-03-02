@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "devctx": {
+      "command": "bun",
+      "args": ["run", "C:/Users/lukeu/source/repos/dai/dx.ts", "serve"],
+      "description": "Developer Context Server — cross-repo knowledge index"
+    }
+  }
+}
