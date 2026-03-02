@@ -12,6 +12,7 @@ import { store } from "./store.ts";
 import { runAgent } from "./agent.ts";
 import { listSpecFeatures, readSpecFileSync } from "./spec.ts";
 import { indexDatabase } from "./sql-indexer.ts";
+import { getFileContext, formatFileContext } from "./file-context.ts";
 
 export async function startMcpServer() {
   const server = new McpServer({
@@ -459,6 +460,35 @@ export async function startMcpServer() {
       return {
         content: [{ type: "text", text: lines.join("\n") }],
       };
+    }
+  );
+
+  // Tool: get_file_context
+  server.tool(
+    "get_file_context",
+    "Given a file path, returns its symbols (functions/classes/types), the files it imports (dependencies), the files that import it (dependents), and sibling files in the same directory. Ideal for understanding how a file fits into the broader codebase.",
+    {
+      path: z.string().describe("Absolute or relative path to the file"),
+      repo_root: z.string().optional().describe("Repo root path (used for import resolution). Auto-detected if omitted."),
+    },
+    async ({ path: filePath, repo_root }) => {
+      const ctx = await getFileContext(resolve(filePath), repo_root ? resolve(repo_root) : undefined);
+
+      if (!ctx) {
+        // Try relative path as-is before giving up
+        const ctx2 = await getFileContext(filePath, repo_root);
+        if (!ctx2) {
+          return {
+            content: [{
+              type: "text",
+              text: `File not found in index: "${filePath}"\n\nRun: dx index <repo-path> to index the repository first.`,
+            }],
+          };
+        }
+        return { content: [{ type: "text", text: formatFileContext(ctx2) }] };
+      }
+
+      return { content: [{ type: "text", text: formatFileContext(ctx) }] };
     }
   );
 

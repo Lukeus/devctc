@@ -583,6 +583,53 @@ class Store {
       .sort((a, b) => b.score - a.score)
       .slice(0, 20);
   }
+
+  // ── File context (get_file_context) ─────────────────────────────────────
+
+  /** Find a file record by absolute path or relative path. */
+  getFileByPath(pathQuery: string): { id: number; repo_id: number; relative_path: string; full_path: string; ext: string; lines: number } | null {
+    const row = this.db.query(`
+      SELECT id, repo_id, relative_path, path AS full_path, extension AS ext, lines
+      FROM files WHERE path = ? OR relative_path = ? LIMIT 1
+    `).get(pathQuery, pathQuery) as any;
+    return row ?? null;
+  }
+
+  /** Get all symbols for a file, ordered by line. */
+  getFileSymbols(fileId: number): Array<{ name: string; kind: string; line: number }> {
+    return this.db.query(`
+      SELECT name, kind, line FROM symbols WHERE file_id = ? ORDER BY line
+    `).all(fileId) as any[];
+  }
+
+  /** Get files in the same immediate directory (non-recursive). */
+  getSiblingFiles(repoId: number, dirPrefix: string, excludeId: number): Array<{ id: number; relative_path: string; ext: string }> {
+    const pattern = dirPrefix ? `${dirPrefix}/%` : `%`;
+    const rows = this.db.query(`
+      SELECT id, relative_path, extension AS ext FROM files
+      WHERE repo_id = ? AND relative_path LIKE ? AND id != ?
+      LIMIT 50
+    `).all(repoId, pattern, excludeId) as any[];
+    // Keep only files in the same directory level (no deeper subdirs)
+    const prefixLen = dirPrefix ? dirPrefix.length + 1 : 0;
+    return rows.filter(r => !r.relative_path.slice(prefixLen).includes("/"));
+  }
+
+  /**
+   * Find files (in a repo) whose import symbols match any of the given name strings.
+   * Used to find dependents: files that import a given module.
+   */
+  getImportingFiles(repoId: number, namePatterns: string[]): Array<{ file_id: number; relative_path: string; import_name: string }> {
+    if (namePatterns.length === 0) return [];
+    const placeholders = namePatterns.map(() => "?").join(", ");
+    return this.db.query(`
+      SELECT s.file_id, f.relative_path, s.name AS import_name
+      FROM symbols s
+      JOIN files f ON f.id = s.file_id
+      WHERE s.repo_id = ? AND s.kind = 'import' AND s.name IN (${placeholders})
+      LIMIT 50
+    `).all(repoId, ...namePatterns) as any[];
+  }
 }
 
 export const store = new Store();

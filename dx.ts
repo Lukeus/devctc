@@ -10,6 +10,7 @@
 import { resolve } from "path";
 import { indexRepo } from "./src/indexer.ts";
 import { store } from "./src/store.ts";
+import { getFileContext, formatFileContext } from "./src/file-context.ts";
 
 const args = process.argv.slice(2);
 const command = args[0];
@@ -437,6 +438,21 @@ Connection string format (SQL Server):
   }
 }
 
+async function cmdContext(rawPath: string | undefined, _flags: string[]) {
+  if (!rawPath) {
+    console.error("Usage: dx context <file-path>");
+    process.exit(1);
+  }
+  const absPath = resolve(rawPath);
+  const ctx = await getFileContext(absPath) ?? await getFileContext(rawPath);
+  if (!ctx) {
+    console.error(`File not found in index: ${rawPath}`);
+    console.error("Run: dx index <repo-path>  to index the repository first.");
+    process.exit(1);
+  }
+  console.log(formatFileContext(ctx));
+}
+
 async function cmdWatch(rawPath: string | undefined, flags: string[]) {
   if (!rawPath) {
     console.error("Usage: dx watch <path> [--quiet]");
@@ -505,6 +521,7 @@ Commands:
   dx ask "<question>"      Ask a question about your codebase (conversational Q&A)
   dx spec <subcommand>     Spec-driven development workflows (spec-kit)
   dx db <subcommand>       SQL Server metadata crawler + ontology extractor
+  dx context <file>        Show symbols, imports, dependents, and siblings for a file
   dx agent "<task>"        Run the autonomous coding agent
 
 Ask options:
@@ -592,6 +609,9 @@ switch (command) {
     break;
   case "db":
     await cmdDb(args.slice(1));
+    break;
+  case "context":
+    await cmdContext(args[1], args.slice(2));
     break;
   case "help":
   case "--help":
